@@ -2,7 +2,7 @@
 
 This repository is the machine-facing runtime manifest channel for Arroxy.
 
-Arroxy desktop builds fetch the latest signed runtime metadata from:
+Arroxy 0.7.4 and earlier fetch the latest signed runtime metadata from:
 
 ```text
 https://github.com/antonio-orionus/arroxy-runtime-binaries/releases/latest/download/runtime-index-v2.json
@@ -24,7 +24,7 @@ FFmpeg package releases must never become latest: create them with `--prerelease
 
 The `Publish Runtime Manifest` workflow runs daily and can also be started manually. Its jobs are split by what they may touch:
 
-1. `plan` resolves the Arroxy commit. Only a run of this repo's `main` against Arroxy `main` publishes; any other `arroxy_ref` or branch creates a draft release only.
+1. `plan` resolves the Arroxy commit. Only a run of this repo's `main` against Arroxy's `legacy-0.7.4` branch (`ARROXY_PUBLISH_REF` in the workflow) publishes; any other `arroxy_ref` or branch creates a draft release at most.
 2. `generate` runs Arroxy's generator and validator with a read-only token and no secrets, and requires both v1 and v2.
 3. `sign` never runs Arroxy code. It checks each manifest's shape and that every download URL is on a known source, then signs with `openssl` and verifies against Arroxy's public key.
 4. `publish` is the only job that can write. It creates a draft immutable release, checks its assets, publishes it as latest, then checks that `/releases/latest/download/` serves exactly these files with valid signatures.
