@@ -7,16 +7,16 @@ name: Publish Runtime Manifest
 #   sign     - signs with openssl only; never checks out or runs Arroxy code.
 #   publish  - the only job with contents: write; uploads, publishes, and
 #              checks that the new release is what /releases/latest serves.
-# Only a run of this repo's main against Arroxy main publishes. Anything else
-# leaves a draft release, which /releases/latest never serves.
+# Only a run of this repo's main against ARROXY_PUBLISH_REF publishes. Any other
+# run leaves at most a draft release, which /releases/latest never serves.
 
 on:
   workflow_dispatch:
     inputs:
       arroxy_ref:
-        description: Arroxy branch, tag or commit. Anything but main creates a draft release only.
+        description: Arroxy branch, tag or commit. From main, empty or legacy-0.7.4 publishes to users; anything else makes a draft at most.
         required: false
-        default: main
+        default: ''
   schedule:
     - cron: '17 7 * * *'
 
@@ -26,7 +26,11 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
-  ARROXY_REPO: antonio-orionus/Arroxy
+  ARROXY_REPO: Arroxy/Arroxy
+  # The branch that keeps the code of Arroxy 0.7.4, the last version that reads
+  # these manifests. Arroxy's main is a rewrite without the generator, so never
+  # name main or rely on the default branch here.
+  ARROXY_PUBLISH_REF: legacy-0.7.4
   ARROXY_REPO_PATH: Arroxy
   RUNTIME_MANIFEST_DIR: dist/runtime-binaries
   RUNTIME_INDEX_FILES: runtime-index-v1.json runtime-index-v1.sig runtime-index-v2.json runtime-index-v2.sig
@@ -53,22 +57,22 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          ARROXY_REF: ${{ inputs.arroxy_ref || 'main' }}
+          ARROXY_REF: ${{ inputs.arroxy_ref || env.ARROXY_PUBLISH_REF }}
         run: |
           set -euo pipefail
 
-          if [ "$ARROXY_REF" = main ]; then
-            sha="$(gh api "repos/$ARROXY_REPO/branches/main" --jq .commit.sha)"
+          if [ "$ARROXY_REF" = "$ARROXY_PUBLISH_REF" ]; then
+            sha="$(gh api "repos/$ARROXY_REPO/branches/$ARROXY_PUBLISH_REF" --jq .commit.sha)"
           else
             sha="$(gh api "repos/$ARROXY_REPO/commits/$ARROXY_REF" --jq .sha)"
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve Arroxy ref '$ARROXY_REF'"; exit 1; }
 
-          if [ "$ARROXY_REF" = main ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          if [ "$ARROXY_REF" = "$ARROXY_PUBLISH_REF" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             draft=false
           else
             draft=true
-            echo "::notice::Arroxy ref '$ARROXY_REF' from $GITHUB_REF: creating a draft release only. Publishing needs Arroxy main and this repo's main."
+            echo "::notice::Arroxy ref '$ARROXY_REF' from $GITHUB_REF: creating a draft release only. Publishing needs Arroxy $ARROXY_PUBLISH_REF and this repo's main."
           fi
 
           {
@@ -80,6 +84,8 @@ jobs:
   generate:
     needs: plan
     runs-on: ubuntu-latest
+    # Minutes on a slow mirror; a hung run would hold back the next day's.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -98,8 +104,13 @@ jobs:
         run: |
           set -euo pipefail
 
+          trust=src/main/services/binary/RuntimeBinaryTrust.ts
+          if [ ! -f "$trust" ]; then
+            echo "This Arroxy commit has no $trust: it is not the code of a version that reads these manifests."
+            exit 1
+          fi
           expected="$(printf '%s' "$RUNTIME_INDEX_PUBLIC_KEY" | sed -n '2p')"
-          if ! grep -Fq "$expected" src/main/services/binary/RuntimeBinaryTrust.ts; then
+          if ! grep -Fq "$expected" "$trust"; then
             echo "Arroxy's bundled runtime index public key no longer matches RUNTIME_INDEX_PUBLIC_KEY in this workflow."
             exit 1
           fi
